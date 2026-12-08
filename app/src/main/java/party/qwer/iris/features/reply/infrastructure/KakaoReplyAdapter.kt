@@ -38,6 +38,7 @@ class KakaoReplySenderAdapter(private val notificationReferer: String) : KakaoRe
 class KakaoReplyCommitProbeAdapter(
     private val kakaoDB: KakaoDB,
     private val timeoutMillis: Long = 10_000,
+    private val imageTimeoutMillis: Long = 30_000,
     private val pollingMillis: Long = 100,
 ) : KakaoReplyCommitProbe {
     override fun latestLogId(): Long = kakaoDB.latestChatLogId()
@@ -48,7 +49,8 @@ class KakaoReplyCommitProbeAdapter(
             MessageDigest.getInstance("SHA-1").digest(Base64.getDecoder().decode(it))
                 .joinToString("") { byte -> "%02x".format(byte) }
         }
-        val deadline = System.currentTimeMillis() + timeoutMillis
+        val effectiveTimeout = if (expectedText != null) timeoutMillis else imageTimeoutMillis
+        val deadline = System.currentTimeMillis() + effectiveTimeout
         while (System.currentTimeMillis() < deadline) {
             val committed = if (expectedText != null) {
                 kakaoDB.findOwnTextChatLogAfter(command.roomId, afterLogId, expectedText)
