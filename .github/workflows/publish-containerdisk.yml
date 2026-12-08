@@ -1,0 +1,50 @@
+name: Publish Iris APK containerDisk
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag containing app-debug.apk"
+        required: true
+        type: string
+      expected_sha256:
+        description: "Expected SHA-256 of app-debug.apk"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p iso_root disk
+          gh release download "${{ inputs.release_tag }}" --repo "${{ github.repository }}" --pattern "app-debug.apk" --output iso_root/Iris.apk
+          echo "${{ inputs.expected_sha256 }}  iso_root/Iris.apk" | sha256sum --check
+          sudo apt-get update -qq && sudo apt-get install -y -qq genisoimage
+          genisoimage -o disk/iris-apk.iso -V IRISAPK -J -R iso_root
+          cat <<'DOCKERFILE' > Dockerfile
+          FROM scratch
+          COPY --chmod=0444 disk/iris-apk.iso /disk/iris-apk.iso
+          DOCKERFILE
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push containerDisk
+        run: |
+          IMAGE="ghcr.io/yamonbot/iris-apk:${{ inputs.release_tag }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+          echo "PUBLISHED_CONTAINER_DISK=$DIGEST"
