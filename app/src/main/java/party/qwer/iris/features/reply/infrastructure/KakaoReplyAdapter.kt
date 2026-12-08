@@ -45,18 +45,25 @@ class KakaoReplyCommitProbeAdapter(
 
     override suspend fun awaitOwnRow(command: ReplyCommand, afterLogId: Long): Long? {
         val expectedText = (command.payload as? ReplyPayload.Text)?.value
-        val imageChecksums = (command.payload as? ReplyPayload.Images)?.base64Values?.map {
-            MessageDigest.getInstance("SHA-1").digest(Base64.getDecoder().decode(it))
+        val decodedImages = (command.payload as? ReplyPayload.Images)?.base64Values?.map {
+            Base64.getDecoder().decode(it)
+        }
+        val imageChecksums = decodedImages?.map {
+            MessageDigest.getInstance("SHA-1").digest(it)
                 .joinToString("") { byte -> "%02x".format(byte) }
         }
+        val imageSizeTokens = decodedImages?.map { "size:${it.size}" }.orEmpty()
         val effectiveTimeout = if (expectedText != null) timeoutMillis else imageTimeoutMillis
         val deadline = System.currentTimeMillis() + effectiveTimeout
         while (System.currentTimeMillis() < deadline) {
             val committed = if (expectedText != null) {
                 kakaoDB.findOwnTextChatLogAfter(command.roomId, afterLogId, expectedText)
             } else {
-                matchingImageCommit(imageChecksums.orEmpty(),
-                    kakaoDB.findOwnImageChatLogsAfter(command.roomId, afterLogId))
+                matchingImageCommit(
+                    imageChecksums.orEmpty(),
+                    kakaoDB.findOwnImageChatLogsAfter(command.roomId, afterLogId),
+                    expectedSizeTokens = imageSizeTokens,
+                )
             }
             if (committed != null) return committed
             delay(pollingMillis)
