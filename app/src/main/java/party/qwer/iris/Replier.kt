@@ -53,6 +53,46 @@ class Replier {
             sendMultiplePhotosInternal(room, base64ImageDataStrings)
         }
 
+        fun sendFileNow(room: Long, fileName: String, mimeType: String, base64Data: String) {
+            val safeName = fileName
+                .replace(Regex("[\\\\/\\u0000-\\u001f]"), "_")
+                .replace("..", "_")
+                .trim()
+                .take(120)
+                .ifBlank { "attachment.bin" }
+            val sendDir = File(IMAGE_DIR_PATH, "file_${System.currentTimeMillis()}").apply {
+                if (!exists()) {
+                    mkdirs()
+                }
+            }
+            val decodedBytes = Base64.decode(base64Data, Base64.DEFAULT)
+            val targetFile = File(sendDir, safeName).apply {
+                writeBytes(decodedBytes)
+            }
+            val fileUri = Uri.fromFile(targetFile)
+            mediaScan(fileUri)
+
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                setPackage("com.kakao.talk")
+                type = mimeType.ifBlank { "*/*" }
+                putExtra(Intent.EXTRA_STREAM, fileUri)
+                putExtra("key_id", room)
+                putExtra("key_type", 1)
+                putExtra("key_from_direct_share", true)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            try {
+                AndroidHiddenApi.startActivity(intent)
+            } catch (e: Exception) {
+                System.err.println("Error starting activity for sending file: $e")
+                throw e
+            }
+        }
+
         private fun sendMultiplePhotosInternal(room: Long, base64ImageDataStrings: List<String>) {
             val picDir = File(IMAGE_DIR_PATH).apply {
                 if (!exists()) {

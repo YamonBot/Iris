@@ -10,4 +10,6 @@ data class ReplyRequest(
     val room: String,
     val data: JsonElement,
     val threadId: String? = null,
+    val file_name: String? = null,
+    val mime_type: String? = null,
 )
