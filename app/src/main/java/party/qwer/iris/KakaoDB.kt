@@ -97,6 +97,24 @@ class KakaoDB {
             if (id != null && checksums.isNotEmpty()) id to checksums else null
         }.toList()
 
+    /** Own file attachment evidence (type=18: id, filename, size) after the send boundary. */
+    fun findOwnFileChatLogsAfter(chatId: Long, afterLogId: Long): List<Triple<Long, String, Long>> =
+        chatLogPages(afterLogId, latestChatLogId()) { cursor, throughId ->
+            executeQuery(
+                "SELECT _id, type, user_id, attachment, v FROM chat_logs WHERE _id > ? AND _id <= ? AND chat_id = ? AND type = 18 " +
+                    "ORDER BY _id ASC LIMIT 64",
+                arrayOf(cursor.toString(), throughId.toString(), chatId.toString()),
+            )
+        }.filter {
+            runCatching { JSONObject(it["v"] ?: "{}").optBoolean("isMine") }.getOrDefault(false)
+        }.map(::decryptRow).mapNotNull { row ->
+            val id = row["_id"]?.toLongOrNull() ?: return@mapNotNull null
+            val att = runCatching { JSONObject(row["attachment"] ?: "{}") }.getOrNull() ?: return@mapNotNull null
+            val name = att.optString("name", "")
+            val size = att.optLong("size", att.optLong("s", -1L))
+            if (size > 0L || name.isNotBlank()) Triple(id, name, size) else null
+        }.toList()
+
     /** Read and decrypt one chat-log row by local sequence id. */
     fun findChatLog(logId: Long): Map<String, String?>? {
         val rows = executeQuery(

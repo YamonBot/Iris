@@ -30,6 +30,18 @@ class KakaoReplySenderAdapter(private val notificationReferer: String) : KakaoRe
                     payload.base64Values,
                 )
             }
+
+            is ReplyPayload.File -> {
+                require(command.threadId == null) {
+                    "threaded file replies are not supported"
+                }
+                Replier.sendFileNow(
+                    command.roomId,
+                    payload.fileName,
+                    payload.mimeType,
+                    payload.base64Value,
+                )
+            }
         }
     }
 }
@@ -38,23 +50,38 @@ class KakaoReplySenderAdapter(private val notificationReferer: String) : KakaoRe
 class KakaoReplyCommitProbeAdapter(
     private val kakaoDB: KakaoDB,
     private val timeoutMillis: Long = 10_000,
+    private val imageTimeoutMillis: Long = 30_000,
     private val pollingMillis: Long = 100,
 ) : KakaoReplyCommitProbe {
     override fun latestLogId(): Long = kakaoDB.latestChatLogId()
 
     override suspend fun awaitOwnRow(command: ReplyCommand, afterLogId: Long): Long? {
         val expectedText = (command.payload as? ReplyPayload.Text)?.value
-        val imageChecksums = (command.payload as? ReplyPayload.Images)?.base64Values?.map {
-            MessageDigest.getInstance("SHA-1").digest(Base64.getDecoder().decode(it))
+        val filePayload = command.payload as? ReplyPayload.File
+        val expectedFileBytes = filePayload?.let { Base64.getDecoder().decode(it.base64Value).size.toLong() }
+        val decodedImages = (command.payload as? ReplyPayload.Images)?.base64Values?.map {
+            Base64.getDecoder().decode(it)
+        }
+        val imageChecksums = decodedImages?.map {
+            MessageDigest.getInstance("SHA-1").digest(it)
                 .joinToString("") { byte -> "%02x".format(byte) }
         }
-        val deadline = System.currentTimeMillis() + timeoutMillis
+        val imageSizeTokens = decodedImages?.map { "size:${it.size}" }.orEmpty()
+        val effectiveTimeout = if (expectedText != null) timeoutMillis else imageTimeoutMillis
+        val deadline = System.currentTimeMillis() + effectiveTimeout
         while (System.currentTimeMillis() < deadline) {
-            val committed = if (expectedText != null) {
-                kakaoDB.findOwnTextChatLogAfter(command.roomId, afterLogId, expectedText)
-            } else {
-                matchingImageCommit(imageChecksums.orEmpty(),
-                    kakaoDB.findOwnImageChatLogsAfter(command.roomId, afterLogId))
+            val committed = when {
+                expectedText != null -> kakaoDB.findOwnTextChatLogAfter(command.roomId, afterLogId, expectedText)
+                filePayload != null -> kakaoDB.findOwnFileChatLogsAfter(command.roomId, afterLogId)
+                    .firstOrNull { (_, name, size) ->
+                        (expectedFileBytes != null && size == expectedFileBytes) ||
+                            (name.isNotBlank() && name.equals(filePayload.fileName, ignoreCase = true))
+                    }?.first
+                else -> matchingImageCommit(
+                    imageChecksums.orEmpty(),
+                    kakaoDB.findOwnImageChatLogsAfter(command.roomId, afterLogId),
+                    expectedSizeTokens = imageSizeTokens,
+                )
             }
             if (committed != null) return committed
             delay(pollingMillis)

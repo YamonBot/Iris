@@ -63,6 +63,12 @@ private const val MAX_REPLY_IMAGES = 4
 private const val MAX_IMAGE_BASE64_CHARS = 14 * 1024 * 1024
 private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
 private const val MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024
+private const val MAX_FILE_BYTES = 20 * 1024 * 1024
+private const val MAX_FILE_BASE64_CHARS = 27 * 1024 * 1024
+private val ALLOWED_FILE_EXTENSIONS = setOf(
+    "pdf", "xls", "xlsx", "doc", "docx", "ppt", "pptx",
+    "csv", "txt", "md", "zip", "hwp", "hwpx", "rtf", "odt", "ods", "odp",
+)
 private val mediaFetchSlots = Semaphore(2)
 
 private fun isSupportedImage(bytes: ByteArray): Boolean {
@@ -97,6 +103,35 @@ private fun validateImages(values: List<String>): List<String> {
         require(totalBytes <= MAX_TOTAL_IMAGE_BYTES) { "total image payload exceeds size limit" }
     }
     return values
+}
+
+private fun validateFile(data: String, rawFileName: String?, rawMimeType: String?): ReplyPayload.File {
+    require(data.isNotBlank() && data.length <= MAX_FILE_BASE64_CHARS) {
+        "encoded file exceeds size limit"
+    }
+    val bytes = try {
+        Base64.decode(data, Base64.DEFAULT)
+    } catch (error: IllegalArgumentException) {
+        throw IllegalArgumentException("file must be valid base64", error)
+    }
+    require(bytes.isNotEmpty() && bytes.size <= MAX_FILE_BYTES) {
+        "file size must be between 1 byte and 20 MiB"
+    }
+    val cleanName = (rawFileName ?: "").trim()
+        .replace(Regex("[\\\\/\\u0000-\\u001f]"), "_")
+        .replace("..", "_")
+    require(cleanName.isNotBlank() && cleanName.length <= 120) {
+        "file_name must be 1-120 safe characters"
+    }
+    val ext = cleanName.substringAfterLast('.', "").lowercase()
+    require(ext in ALLOWED_FILE_EXTENSIONS) {
+        "unsupported file extension: $ext"
+    }
+    val mimeType = (rawMimeType ?: "").trim().ifBlank { "*/*" }
+    require(mimeType.length <= 128 && !mimeType.any { it.code <= 32 }) {
+        "invalid mime_type"
+    }
+    return ReplyPayload.File(base64Value = data, fileName = cleanName, mimeType = mimeType)
 }
 
 
@@ -294,6 +329,11 @@ class IrisServer(
                             )
                             ReplyType.IMAGE_MULTIPLE -> ReplyPayload.Images(
                                 validateImages(replyRequest.data.jsonArray.map { it.jsonPrimitive.content })
+                            )
+                            ReplyType.FILE -> validateFile(
+                                replyRequest.data.jsonPrimitive.content,
+                                replyRequest.file_name,
+                                replyRequest.mime_type,
                             )
                         }
                         ReplyCommand(

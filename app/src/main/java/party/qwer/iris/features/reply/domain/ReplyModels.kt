@@ -16,6 +16,11 @@ value class ReplyRequestId(val value: String) {
 sealed interface ReplyPayload {
     data class Text(val value: String) : ReplyPayload
     data class Images(val base64Values: List<String>) : ReplyPayload
+    data class File(
+        val base64Value: String,
+        val fileName: String,
+        val mimeType: String,
+    ) : ReplyPayload
 }
 
 /** One ordered outbound Kakao command. */
@@ -30,6 +35,7 @@ data class ReplyCommand(
         val payloadText = when (payload) {
             is ReplyPayload.Text -> "text:${payload.value}"
             is ReplyPayload.Images -> "images:${payload.base64Values.joinToString(":") { sha256(it) }}"
+            is ReplyPayload.File -> "file:${payload.fileName}:${payload.mimeType}:${sha256(payload.base64Value)}"
         }
         return sha256("$roomId|$threadId|$payloadText")
     }
